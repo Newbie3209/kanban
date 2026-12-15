@@ -1,0 +1,1 @@
+# Problem log (symptom | cause | fix | what to check first next time)
