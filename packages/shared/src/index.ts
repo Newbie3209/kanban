@@ -62,3 +62,13 @@ export function positionFor(prev: number | null, next: number | null): number {
 export function needsRebalance(gap: number): boolean {
   return gap < REBALANCE_EPSILON;
 }
+
+// ---- WebSocket messages (client -> server) ----
+
+export const joinMessageSchema = z.object({
+  type: z.literal("join"),
+  boardId: uuidSchema,
+});
+
+export const clientMessageSchema = z.discriminatedUnion("type", [joinMessageSchema]);
+export type ClientMessage = z.infer<typeof clientMessageSchema>;
