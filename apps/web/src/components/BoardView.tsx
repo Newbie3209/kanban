@@ -37,20 +37,42 @@ export default function BoardView({ boardId }: { boardId: string }) {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
+    const handleLoadError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) router.replace("/login");
+      else if (err instanceof ApiError && err.status === 404) setError("Board not found");
+      else setError("Could not load the board");
+    },
+    [router]
+  );
+
+  // Used after a rebalance, from an event handler.
   const load = useCallback(async () => {
     try {
       setData(await api<BoardData>(`/boards/${boardId}`));
       setError(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) router.replace("/login");
-      else if (err instanceof ApiError && err.status === 404) setError("Board not found");
-      else setError("Could not load the board");
+      handleLoadError(err);
     }
-  }, [boardId, router]);
+  }, [boardId, handleLoadError]);
 
+  // Initial load: fetch inside the effect and ignore the result if the board changed meanwhile.
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    api<BoardData>(`/boards/${boardId}`)
+      .then((d) => {
+        if (!cancelled) {
+          setData(d);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) handleLoadError(err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boardId, handleLoadError]);
 
   const cardsByColumn = useMemo(() => {
     const map = new Map<string, Card[]>();

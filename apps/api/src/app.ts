@@ -7,8 +7,8 @@ import { boardRoutes } from "./routes/boards.js";
 import { columnRoutes } from "./routes/columns.js";
 import { cardRoutes } from "./routes/cards.js";
 
-export function buildApp() {
-  const app = Fastify({ logger: true });
+export function buildApp(opts: { logger?: boolean } = {}) {
+  const app = Fastify({ logger: opts.logger ?? true });
 
   app.register(cookie);
   app.decorateRequest("user", null);
