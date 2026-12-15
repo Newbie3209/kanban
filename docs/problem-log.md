@@ -38,3 +38,9 @@ Format: symptom, cause, fix, what to check first next time.
 - Cause: the dev server was not running or had printed no "listening" line because `index.ts` was empty or unsaved
 - Fix: save `src\index.ts` and confirm the "listening" log line
 - Check first next time: `Get-NetTCPConnection -LocalPort 4000 -State Listen`
+
+## 7. Rebalance fired after 1 move instead of ~20
+- Symptom: smoke test rebalanced immediately
+- Cause: the test dropped Z at (1+3)/2 = 2, which equals Y's position, so the gap was 0
+- Fix: place Z between X and Y first, then halve the gap
+- Check first next time: never send a position equal to a neighbour's; compute it with positionFor(prev, next)
