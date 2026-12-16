@@ -43,4 +43,4 @@ Format: symptom, cause, fix, what to check first next time.
 - Symptom: smoke test rebalanced immediately
 - Cause: the test dropped Z at (1+3)/2 = 2, which equals Y's position, so the gap was 0
 - Fix: place Z between X and Y first, then halve the gap
-- Check first next time: never send a position equal to a neighbour's; compute it with positionFor(prev, next)
+- Check first next time: never send a position equal to a neighbour's; compute it with positionFor(prev, next)git commit -m "Sprint 1 day 3: fix rebalance smoke test, problem log"
