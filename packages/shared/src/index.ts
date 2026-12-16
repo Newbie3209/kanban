@@ -70,8 +70,12 @@ export const joinMessageSchema = z.object({
   boardId: uuidSchema,
 });
 
-export const clientMessageSchema = z.discriminatedUnion("type", [joinMessageSchema]);
-export type ClientMessage = z.infer<typeof clientMessageSchema>;
+export const pingMessageSchema = z.object({ type: z.literal("ping") });
+
+export const clientMessageSchema = z.discriminatedUnion("type", [
+  joinMessageSchema,
+  pingMessageSchema,
+]);export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
 // ---- WebSocket events (server -> client) ----
 
@@ -102,3 +106,11 @@ export type ServerEvent =
   | (EventBase & { type: "column.created"; column: ColumnData })
   | (EventBase & { type: "column.updated"; column: ColumnData })
   | (EventBase & { type: "column.rebalanced"; columnId: string });
+
+  // Replies that are not board events.
+export type ServerControlMessage =
+  | { type: "joined"; boardId: string }
+  | { type: "pong" }
+  | { type: "error"; code: string; boardId?: string };
+
+export type ServerMessage = ServerEvent | ServerControlMessage;

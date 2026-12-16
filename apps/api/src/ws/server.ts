@@ -9,6 +9,7 @@ import { authorizeBoard } from "../auth/roles.js";
 import { joinRoom, leaveRoom } from "./rooms.js";
 
 const WS_PATH = "/ws";
+const HEARTBEAT_MS = 30_000; // ping each client this often; drop it if it never answers
 function loadAllowedOrigins(): Set<string> {
   const raw = process.env.WEB_ORIGIN;
   if (!raw && process.env.NODE_ENV === "production") {
@@ -81,12 +82,25 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
   });
 
   function onConnection(ws: WebSocket, user: AuthUser) {
-    const boards = new Set<string>(); // rooms this socket has joined
+        const boards = new Set<string>(); // rooms this socket has joined
     log.info({ userId: user.id }, "ws connected");
+
+    // Protocol-level ping: browsers answer with a pong automatically. A client that
+    // misses a whole interval is dead (laptop closed, network gone), so drop it.
+    let isAlive = true;
+    ws.on("pong", () => {
+      isAlive = true;
+    });
+    const heartbeat = setInterval(() => {
+      if (!isAlive) return ws.terminate();
+      isAlive = false;
+      ws.ping();
+    }, HEARTBEAT_MS);
 
     ws.on("error", (err) => log.error(err, "ws error"));
 
     ws.on("close", () => {
+      clearInterval(heartbeat);
       for (const boardId of boards) leaveRoom(boardId, ws);
       boards.clear();
       log.info({ userId: user.id }, "ws closed");
@@ -108,6 +122,7 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
 
         // Authorise on every message, not only at connect time.
         const msg = parsed.data;
+        if (msg.type === "ping") return send(ws, { type: "pong" });
         if (msg.type === "join") {
           const access = await authorizeBoard(user.id, msg.boardId, "viewer");
           if (access !== "ok") {

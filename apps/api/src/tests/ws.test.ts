@@ -147,4 +147,9 @@ describe("broadcast events", () => {
     await new Promise((r) => setTimeout(r, 50)); // let the server's close handler run
     expect(roomSize(boardId)).toBe(0);
   });
+    it("answers an app-level ping with pong", async () => {
+    const conn = await open(alice.sid);
+    conn.ws.send(JSON.stringify({ type: "ping" }));
+    expect(await conn.next()).toEqual({ type: "pong" });
+  });
 });

@@ -24,6 +24,15 @@ import { CSS } from "@dnd-kit/utilities";
 import { positionFor } from "@kanban/shared";
 import { api, ApiError } from "@/lib/api";
 import type { BoardData, Card, Column } from "@/lib/types";
+import { useBoardSocket } from "@/lib/useBoardSocket";
+import type { SocketStatus } from "@/lib/socket";
+
+const STATUS_LABEL: Record<SocketStatus, string> = {
+  connecting: "Connecting…",
+  open: "Live",
+  reconnecting: "Reconnecting…",
+  closed: "Offline",
+};
 
 export default function BoardView({ boardId }: { boardId: string }) {
   const router = useRouter();
@@ -31,6 +40,14 @@ export default function BoardView({ boardId }: { boardId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [newColumn, setNewColumn] = useState("");
+    const status = useBoardSocket(boardId, {
+    // Thursday: apply these to the board, ignoring stale versions, and refetch after a reconnect.
+    onEvent: (event) => console.debug("board event", event),
+    onGiveUp: (reason) => {
+      if (reason === "auth") router.replace("/login");
+      else setError("You no longer have access to this board");
+    },
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -189,7 +206,10 @@ export default function BoardView({ boardId }: { boardId: string }) {
         <div>
           <Link href="/">← Boards</Link> &nbsp; <strong>{data.board.name}</strong>
         </div>
-        <span>{data.members.map((m) => m.name).join(", ")}</span>
+                <span>
+          <span className={`conn conn-${status}`}>{STATUS_LABEL[status]}</span> &nbsp;
+          {data.members.map((m) => m.name).join(", ")}
+        </span>
       </header>
       {error && <div className="error">{error}</div>}
 
