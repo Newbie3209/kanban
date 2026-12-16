@@ -1,4 +1,5 @@
-import type { WebSocket } from "ws";
+import { WebSocket } from "ws";
+import type { ServerEvent } from "@kanban/shared";
 
 // boardId -> sockets currently watching that board
 const rooms = new Map<string, Set<WebSocket>>();
@@ -21,4 +22,21 @@ export function leaveRoom(boardId: string, ws: WebSocket) {
 
 export function roomSize(boardId: string): number {
   return rooms.get(boardId)?.size ?? 0;
+}
+
+/** Notify everyone watching a board. Never throws: a broken socket must not fail the request. */
+export function broadcast(boardId: string, event: ServerEvent) {
+  const room = rooms.get(boardId);
+  if (!room) return;
+  const data = JSON.stringify(event);
+  for (const ws of room) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    try {
+      ws.send(data, (err) => {
+        if (err) ws.terminate();
+      });
+    } catch {
+      ws.terminate();
+    }
+  }
 }

@@ -72,3 +72,33 @@ export const joinMessageSchema = z.object({
 
 export const clientMessageSchema = z.discriminatedUnion("type", [joinMessageSchema]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
+
+// ---- WebSocket events (server -> client) ----
+
+export type CardData = {
+  id: string;
+  columnId: string;
+  title: string;
+  description: string;
+  position: number;
+  version: number;
+  updatedAt: string;
+};
+
+export type ColumnData = {
+  id: string;
+  boardId: string;
+  title: string;
+  position: number;
+};
+
+type EventBase = { boardId: string; actorId: string };
+
+export type ServerEvent =
+  | (EventBase & { type: "card.created"; card: CardData })
+  | (EventBase & { type: "card.updated"; card: CardData })
+  | (EventBase & { type: "card.moved"; card: CardData; fromColumnId: string })
+  | (EventBase & { type: "card.deleted"; cardId: string; columnId: string })
+  | (EventBase & { type: "column.created"; column: ColumnData })
+  | (EventBase & { type: "column.updated"; column: ColumnData })
+  | (EventBase & { type: "column.rebalanced"; columnId: string });
