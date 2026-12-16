@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
+import { WS_CLOSE_UNAUTHENTICATED } from "@kanban/shared";
 import { buildApp } from "../app.js";
 import { pool } from "../db/pool.js";
 import { attachWebSocket } from "../ws/server.js";
@@ -18,7 +19,7 @@ const sockets: WebSocket[] = [];
 
 beforeAll(async () => {
   app = buildApp({ logger: false });
-  attachWebSocket(app.server, app.log);
+  attachWebSocket(app.server, app.log, { heartbeatMs: 100 });
   await app.listen({ port: 0, host: "127.0.0.1" });
   port = (app.server.address() as AddressInfo).port;
 });
@@ -151,5 +152,41 @@ describe("broadcast events", () => {
     const conn = await open(alice.sid);
     conn.ws.send(JSON.stringify({ type: "ping" }));
     expect(await conn.next()).toEqual({ type: "pong" });
+  });
+
+  
+  describe("session re-check", () => {
+    const closeCode = (ws: WebSocket) =>
+      new Promise<number>((resolve) => ws.once("close", (code) => resolve(code)));
+
+    it("closes with 4401 when its session logs out", async () => {
+      const conn = await joinBoard(alice.sid);
+      const closed = closeCode(conn.ws);
+      await alice.call("POST", "/auth/logout");
+      expect(await closed).toBe(WS_CLOSE_UNAUTHENTICATED);
+    });
+
+    it("leaves the user's other sessions connected", async () => {
+      const login = await app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email: "alice@example.com", password: "password123" },
+      });
+      const otherSid = login.cookies.find((c) => c.name === "sid")!.value;
+      const first = await joinBoard(alice.sid);
+      const second = await joinBoard(otherSid);
+      const closed = closeCode(first.ws);
+      await alice.call("POST", "/auth/logout");
+      expect(await closed).toBe(WS_CLOSE_UNAUTHENTICATED);
+      await new Promise((r) => setTimeout(r, 400)); // several heartbeats later
+      expect(second.ws.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it("closes with 4401 when the session disappears between heartbeats", async () => {
+      const conn = await joinBoard(alice.sid);
+      const closed = closeCode(conn.ws);
+      await pool.query("DELETE FROM sessions"); // what expiry looks like to the server
+      expect(await closed).toBe(WS_CLOSE_UNAUTHENTICATED);
+    });
   });
 });

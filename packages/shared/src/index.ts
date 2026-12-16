@@ -114,3 +114,69 @@ export type ServerControlMessage =
   | { type: "error"; code: string; boardId?: string };
 
 export type ServerMessage = ServerEvent | ServerControlMessage;
+
+// ---- Close code the server uses when the login behind a socket has ended ----
+export const WS_CLOSE_UNAUTHENTICATED = 4401;
+
+// ---- Applying events to the board the browser holds (pure: no network, no React) ----
+
+export type BoardState = { columns: ColumnData[]; cards: CardData[] };
+export type ApplyResult<T extends BoardState> = { state: T; refetch: boolean };
+
+/**
+ * Applies one server event.
+ * - A card event only wins if its version is newer than the card we hold, so duplicates
+ *   and stale events are ignored.
+ * - An event about something we have never seen means we missed events: ask for a refetch.
+ */
+export function applyBoardEvent<T extends BoardState>(state: T, event: ServerEvent): ApplyResult<T> {
+  const keep: ApplyResult<T> = { state, refetch: false };
+  const hasColumn = (id: string) => state.columns.some((c) => c.id === id);
+
+  switch (event.type) {
+    case "card.created": {
+      if (!hasColumn(event.card.columnId)) return { state, refetch: true };
+      if (state.cards.some((c) => c.id === event.card.id)) return keep; // e.g. our own POST reply
+      return { state: { ...state, cards: [...state.cards, event.card] }, refetch: false };
+    }
+    case "card.updated":
+    case "card.moved": {
+      const existing = state.cards.find((c) => c.id === event.card.id);
+      if (!existing || !hasColumn(event.card.columnId)) return { state, refetch: true };
+      if (event.card.version <= existing.version) return keep; // stale or duplicate
+      const cards = state.cards.map((c) => (c.id === event.card.id ? event.card : c));
+      return { state: { ...state, cards }, refetch: false };
+    }
+    case "card.deleted": {
+      if (!state.cards.some((c) => c.id === event.cardId)) return keep;
+      return {
+        state: { ...state, cards: state.cards.filter((c) => c.id !== event.cardId) },
+        refetch: false,
+      };
+    }
+    case "column.created": {
+      if (hasColumn(event.column.id)) return keep;
+      return { state: { ...state, columns: [...state.columns, event.column] }, refetch: false };
+    }
+    case "column.updated": {
+      if (!hasColumn(event.column.id)) return { state, refetch: true };
+      const columns = state.columns.map((c) => (c.id === event.column.id ? event.column : c));
+      return { state: { ...state, columns }, refetch: false };
+    }
+    case "column.rebalanced":
+      return { state, refetch: true }; // positions were renumbered: reload
+    default:
+      return keep; // an event type this client does not know yet
+  }
+}
+
+/** After a refetch, keep any card we already hold at a newer version than the fetched copy. */
+export function reconcileBoard<T extends BoardState>(current: T | null, fetched: T): T {
+  if (!current) return fetched;
+  const held = new Map(current.cards.map((c) => [c.id, c] as const));
+  const cards = fetched.cards.map((c) => {
+    const mine = held.get(c.id);
+    return mine && mine.version > c.version ? mine : c;
+  });
+  return { ...fetched, cards };
+}

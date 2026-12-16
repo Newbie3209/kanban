@@ -1,4 +1,4 @@
-import type { ServerEvent, ServerMessage } from "@kanban/shared";
+import { WS_CLOSE_UNAUTHENTICATED, type ServerEvent, type ServerMessage } from "@kanban/shared";
 
 export type SocketStatus = "connecting" | "open" | "reconnecting" | "closed";
 export type GiveUpReason = "auth" | "access";
@@ -65,7 +65,7 @@ export class BoardSocket {
     this.ws = ws;
     ws.onopen = () => ws.send(JSON.stringify({ type: "join", boardId: this.opts.boardId }));
     ws.onmessage = (e) => this.onMessage(ws, e.data);
-    ws.onclose = () => this.onClose(ws);
+    ws.onclose = (e) => this.onClose(ws, e.code);
   }
 
   private onMessage(ws: WebSocket, data: unknown) {
@@ -97,11 +97,13 @@ export class BoardSocket {
     }
   }
 
-  private onClose(ws: WebSocket) {
+    private onClose(ws: WebSocket, code?: number) {
     if (ws !== this.ws) return; // an old socket we already replaced or stopped
     this.ws = null;
     this.stopHeartbeat();
     if (this.stopped) return;
+    // The server says our login is gone: retrying cannot help.
+    if (code === WS_CLOSE_UNAUTHENTICATED) return this.giveUp("auth");
     this.scheduleReconnect();
   }
 

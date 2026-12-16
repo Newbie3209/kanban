@@ -4,6 +4,7 @@ import { loginSchema, registerSchema } from "@kanban/shared";
 import { pool } from "../db/pool.js";
 import { createSession, deleteSession } from "../auth/sessions.js";
 import { requireAuth, SESSION_COOKIE } from "../auth/guard.js";
+import { closeSessionConnections } from "../ws/connections.js";
 
 function setSessionCookie(reply: FastifyReply, token: string, expiresAt: Date) {
   reply.setCookie(SESSION_COOKIE, token, {
@@ -64,7 +65,10 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/logout", async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await deleteSession(token);
+    if (token) {
+      await deleteSession(token);
+      closeSessionConnections(token); // open sockets of this session close right away
+    }
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     return reply.code(204).send();
   });

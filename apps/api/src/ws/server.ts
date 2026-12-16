@@ -2,14 +2,16 @@ import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 import type { FastifyBaseLogger } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
-import { clientMessageSchema } from "@kanban/shared";
+import { WS_CLOSE_UNAUTHENTICATED, clientMessageSchema } from "@kanban/shared";
 import { SESSION_COOKIE } from "../auth/guard.js";
 import { getSessionUser, type AuthUser } from "../auth/sessions.js";
 import { authorizeBoard } from "../auth/roles.js";
+import { trackConnection } from "./connections.js";
 import { joinRoom, leaveRoom } from "./rooms.js";
 
 const WS_PATH = "/ws";
-const HEARTBEAT_MS = 30_000; // ping each client this often; drop it if it never answers
+const HEARTBEAT_MS = 30_000; // ping each client, and re-check its login, this often
+
 function loadAllowedOrigins(): Set<string> {
   const raw = process.env.WEB_ORIGIN;
   if (!raw && process.env.NODE_ENV === "production") {
@@ -53,7 +55,12 @@ function send(ws: WebSocket, message: object) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
 }
 
-export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
+export function attachWebSocket(
+  server: HttpServer,
+  log: FastifyBaseLogger,
+  opts: { heartbeatMs?: number } = {}
+) {
+  const heartbeatMs = opts.heartbeatMs ?? HEARTBEAT_MS;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
   async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -68,10 +75,11 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
     }
 
     const token = readCookie(req.headers.cookie, SESSION_COOKIE);
-    const user = token ? await getSessionUser(token) : null;
+    if (!token) return reject(socket, 401, "Unauthorized");
+    const user = await getSessionUser(token);
     if (!user) return reject(socket, 401, "Unauthorized");
 
-    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, user));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, user, token));
   }
 
   server.on("upgrade", (req, socket, head) => {
@@ -81,12 +89,24 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
     });
   });
 
-  function onConnection(ws: WebSocket, user: AuthUser) {
-        const boards = new Set<string>(); // rooms this socket has joined
+  function onConnection(ws: WebSocket, user: AuthUser, token: string) {
+    const boards = new Set<string>(); // rooms this socket has joined
     log.info({ userId: user.id }, "ws connected");
+    trackConnection(token, ws);
 
-    // Protocol-level ping: browsers answer with a pong automatically. A client that
-    // misses a whole interval is dead (laptop closed, network gone), so drop it.
+    async function sessionStillValid(): Promise<boolean> {
+      try {
+        return (await getSessionUser(token)) !== null;
+      } catch (err) {
+        log.error(err, "session re-check failed");
+        return true; // a database hiccup must not log everyone out
+      }
+    }
+
+    const closeUnauthenticated = () => ws.close(WS_CLOSE_UNAUTHENTICATED, "session ended");
+
+    // Every tick: ping the client (a dead one never answers, so drop it) and make sure
+    // the login behind this socket still exists and has not expired.
     let isAlive = true;
     ws.on("pong", () => {
       isAlive = true;
@@ -95,7 +115,10 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
       if (!isAlive) return ws.terminate();
       isAlive = false;
       ws.ping();
-    }, HEARTBEAT_MS);
+      void sessionStillValid().then((ok) => {
+        if (!ok) closeUnauthenticated();
+      });
+    }, heartbeatMs);
 
     ws.on("error", (err) => log.error(err, "ws error"));
 
@@ -124,6 +147,7 @@ export function attachWebSocket(server: HttpServer, log: FastifyBaseLogger) {
         const msg = parsed.data;
         if (msg.type === "ping") return send(ws, { type: "pong" });
         if (msg.type === "join") {
+          if (!(await sessionStillValid())) return closeUnauthenticated();
           const access = await authorizeBoard(user.id, msg.boardId, "viewer");
           if (access !== "ok") {
             return send(ws, { type: "error", code: access, boardId: msg.boardId });

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,7 +21,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { positionFor } from "@kanban/shared";
+import { applyBoardEvent, positionFor, reconcileBoard, type ServerEvent } from "@kanban/shared";
 import { api, ApiError } from "@/lib/api";
 import type { BoardData, Card, Column } from "@/lib/types";
 import { useBoardSocket } from "@/lib/useBoardSocket";
@@ -40,14 +40,7 @@ export default function BoardView({ boardId }: { boardId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [newColumn, setNewColumn] = useState("");
-    const status = useBoardSocket(boardId, {
-    // Thursday: apply these to the board, ignoring stale versions, and refetch after a reconnect.
-    onEvent: (event) => console.debug("board event", event),
-    onGiveUp: (reason) => {
-      if (reason === "auth") router.replace("/login");
-      else setError("You no longer have access to this board");
-    },
-  });
+  
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -64,9 +57,11 @@ export default function BoardView({ boardId }: { boardId: string }) {
   );
 
   // Used after a rebalance, from an event handler.
+    // Used after a rebalance and after every (re)connect.
   const load = useCallback(async () => {
     try {
-      setData(await api<BoardData>(`/boards/${boardId}`));
+      const fetched = await api<BoardData>(`/boards/${boardId}`);
+      setData((prev) => reconcileBoard(prev, fetched));
       setError(null);
     } catch (err) {
       handleLoadError(err);
@@ -90,6 +85,27 @@ export default function BoardView({ boardId }: { boardId: string }) {
       cancelled = true;
     };
   }, [boardId, handleLoadError]);
+
+    // The latest board, readable from the socket handler without reconnecting.
+  const dataRef = useRef<BoardData | null>(null);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const status = useBoardSocket(boardId, {
+    onEvent: (event: ServerEvent) => {
+      const current = dataRef.current;
+      if (!current) return; // still loading; that load fetches fresh data anyway
+      if (applyBoardEvent(current, event).refetch) void load();
+      setData((d) => (d ? applyBoardEvent(d, event).state : d));
+    },
+    // Runs on the first join and after every reconnect: catches up on anything missed.
+    onJoined: () => void load(),
+    onGiveUp: (reason) => {
+      if (reason === "auth") router.replace("/login");
+      else setError("You no longer have access to this board");
+    },
+  });
 
   const cardsByColumn = useMemo(() => {
     const map = new Map<string, Card[]>();

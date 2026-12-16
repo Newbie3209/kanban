@@ -29,3 +29,7 @@ export async function getSessionUser(token: string): Promise<AuthUser | null> {
 export async function deleteSession(token: string) {
   await pool.query("DELETE FROM sessions WHERE id = $1", [sha256(token)]);
 }
+
+
+/** Stable, non-secret key for a session token (used to find its open sockets). */
+export const sessionKey = (token: string) => sha256(token);
